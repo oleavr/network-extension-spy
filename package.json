@@ -1,0 +1,39 @@
+{
+  "name": "network-extension-spy",
+  "version": "1.0.0",
+  "description": "Frida CLI tool example",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/oleavr/network-extension-spy.git"
+  },
+  "engines": {
+    "node": ">= 16"
+  },
+  "files": [
+    "/dist/"
+  ],
+  "bin": {
+    "network-extension-spy": "./dist/bin/network-extension-spy.js"
+  },
+  "scripts": {
+    "prepare": "npm run app:build && npm --prefix ./lib/agent install ./lib/agent",
+    "build": "npm run app:build && npm run agent:build",
+    "app:build": "tsc",
+    "app:watch": "tsc -w",
+    "agent:build": "npm --prefix ./lib/agent run build",
+    "agent:watch": "npm --prefix ./lib/agent run watch"
+  },
+  "devDependencies": {
+    "@types/node": "^25.5.0",
+    "@types/pretty-hrtime": "^1.0.3",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "chalk": "^5.6.2",
+    "commander": "^14.0.3",
+    "frida": "^17.8.2",
+    "pretty-hrtime": "^1.0.3"
+  }
+}
