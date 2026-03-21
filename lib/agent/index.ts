@@ -1,6 +1,7 @@
 import ObjC from "frida-objc-bridge";
 import { AgentApi } from "./interfaces.js";
 
+const nw = Process.getModuleByName("Network");
 const ne = Process.getModuleByName("NetworkExtension");
 
 class Agent implements AgentApi {
@@ -26,7 +27,7 @@ interface VirtualInterface {
 }
 
 const ifaces = new Map<string, VirtualInterface>();
-const hookedReadHandlers = new Set<string>();
+const hookedHandlers = new Set<string>();
 
 const readHandler: InvocationListenerCallbacks = {
     onEnter(args) {
@@ -65,7 +66,48 @@ const readHandler: InvocationListenerCallbacks = {
     }
 };
 
-const handlers: Record<string, InvocationListenerCallbacks> = {
+const nwHandlers: Record<string, InvocationListenerCallbacks> = {
+    nw_connection_send: {
+        onEnter(args) {
+            const details = {
+                connection: args[0],
+                is_complete: !!args[3].toInt32(),
+            };
+            const content = new ObjC.Object(args[1]);
+            const contentBuf = content.bytes().readByteArray(content.length());
+            const contentDump = hexdump(contentBuf, { ansi: true });
+            console.log(`nw_connection_send(${JSON.stringify(details)})\n\t${contentDump}`);
+
+            const length = content.length();
+        }
+    },
+    nw_connection_receive: {
+        onEnter(args) {
+            const connection = args[0];
+
+            const details = {
+                connection,
+                minimum_incomplete_length: args[1].toUInt32(),
+                maximum_length: args[2].toUInt32(),
+            };
+            console.log(`nw_connection_receive(${JSON.stringify(details)})`);
+
+            const handler = args[3].add(16).readPointer();
+            const id = handler.strip().toString();
+            if (!hookedHandlers.has(id)) {
+                hookedHandlers.add(id);
+                Interceptor.attach(handler, function (args) {
+                    const content = new ObjC.Object(args[1]);
+                    const contentBuf = content.bytes().readByteArray(content.length());
+                    const contentDump = hexdump(contentBuf, { ansi: true });
+                    console.log(`nw_connection_receive() completed:\n\t${contentDump}`);
+                });
+            }
+        },
+    }
+};
+
+const neHandlers: Record<string, InvocationListenerCallbacks> = {
     NEVirtualInterfaceCreateWithOptions: {
         onEnter(args) {
             const options = new ObjC.Object(args[2]);
@@ -123,7 +165,7 @@ const handlers: Record<string, InvocationListenerCallbacks> = {
             if (iface === null) {
                 return;
             }
-            
+
             const n = args[1].toUInt32();
             console.log(`NEVirtualInterfaceSetMaxPendingPackets() iface=${handle} n=${n}`);
         }
@@ -141,9 +183,9 @@ const handlers: Record<string, InvocationListenerCallbacks> = {
             console.log(`NEVirtualInterfaceSetReadMultipleIPPacketsHandler() iface=${handle} handler=${DebugSymbol.fromAddress(handler)}`);
 
             const handlerKey = handler.toString();
-            if (!hookedReadHandlers.has(handlerKey)) {
+            if (!hookedHandlers.has(handlerKey)) {
                 Interceptor.attach(handler, readHandler);
-                hookedReadHandlers.add(handlerKey);
+                hookedHandlers.add(handlerKey);
             }
         }
     },
@@ -239,7 +281,15 @@ function findIface(iface: NativePointer): VirtualInterface | null {
     return ifaces.get(iface.toString()) ?? null;
 }
 
-function makeGenericHandler(methodName: string): InvocationListenerCallbacks {
+function makeGenericNwHandler(methodName: string): InvocationListenerCallbacks {
+    return {
+        onEnter(args) {
+            console.log(`${methodName}()`);
+        }
+    };
+}
+
+function makeGenericNeHandler(methodName: string): InvocationListenerCallbacks {
     return {
         onEnter(args) {
             if (!methodName.startsWith("NEVirtualInterfaceCreate")) {
@@ -254,8 +304,13 @@ function makeGenericHandler(methodName: string): InvocationListenerCallbacks {
     };
 }
 
+for (const { name, address } of nw.enumerateExports().filter(e => e.name.startsWith("nw_connection_") && e.type === "function")) {
+    const handler = nwHandlers[name] || makeGenericNwHandler(name);
+    Interceptor.attach(address, handler);
+}
+
 for (const { name, address } of ne.enumerateExports().filter(e => e.name.startsWith("NEVirtualInterface") && e.type === "function")) {
-    const handler = handlers[name] || makeGenericHandler(name);
+    const handler = neHandlers[name] || makeGenericNeHandler(name);
     Interceptor.attach(address, handler);
 }
 
